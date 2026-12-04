@@ -56,6 +56,17 @@ export default function App() {
   const searchRef = useRef(null)
   const fileRef = useRef(null)
   const listRef = useRef(null)
+  const menuRef = useRef(null)
+
+  // Close the ⋯ menu on any click outside it, like a normal menu.
+  useEffect(() => {
+    const onDown = (e) => {
+      const m = menuRef.current
+      if (m && m.open && !m.contains(e.target)) m.removeAttribute('open')
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [])
 
   const tasks = state.tasks
   const sections = useMemo(() => buildSections(view, tasks, today, query), [view, tasks, today, query])
@@ -306,7 +317,8 @@ export default function App() {
         return
       }
       if (e.key === 'Escape') {
-        if (openId) closeEditor()
+        if (menuRef.current?.open) menuRef.current.removeAttribute('open')
+        else if (openId) closeEditor()
         else if (query) {
           setQuery('')
           if (typing) e.target.blur()
@@ -416,7 +428,7 @@ export default function App() {
                 className={`nav-item${view === v.key && !query ? ' active' : ''}`}
                 aria-current={view === v.key && !query ? 'page' : undefined}
                 onClick={() => setView(v.key)}
-                aria-label={v.label}
+                aria-label={v.key !== 'done' && counts[v.key] > 0 ? `${v.label}, ${counts[v.key]}` : v.label}
                 title={`${v.hint} (${i + 1})`}
               >
                 <span className="nav-icon" aria-hidden="true">{v.icon}</span>
@@ -457,7 +469,7 @@ export default function App() {
               aria-label="Search tasks. Use #tag or @person to filter"
             />
           </div>
-          <details className="menu">
+          <details className="menu" ref={menuRef}>
             <summary aria-label="More options">⋯</summary>
             <div className="menu-pop" onClick={(e) => e.target.closest('button') && e.currentTarget.parentElement.removeAttribute('open')}>
               <button type="button" onClick={() => onCopy(listText(sections, today), 'This list was copied as text')} disabled={!flat.length}>

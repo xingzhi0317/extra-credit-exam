@@ -114,8 +114,9 @@ export function parseQuickAdd(input, today, ignored = new Set()) {
 
   words.forEach((w, i) => {
     let m
-    if (!ignored.has('tags') && (m = w.match(/^#([a-z][\w-]*)$/i))) {
-      result.tags.push(m[1].toLowerCase())
+    if (!ignored.has('tags') && (m = w.match(/^#(\p{L}[\p{L}\p{N}_-]*)$/u))) {
+      const tag = m[1].toLowerCase()
+      if (!result.tags.includes(tag)) result.tags.push(tag)
       used[i] = true
     } else if (!ignored.has('waitingOn') && !result.waitingOn && (m = w.match(/^@([\p{L}\d][\p{L}\d._-]*)$/u))) {
       result.waitingOn = m[1]

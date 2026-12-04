@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addDays, nextWeekday, dueLabel, shortDate } from '../lib/dates.js'
+import { addDays, nextWeekday, dueLabel, shortDate, isISODate } from '../lib/dates.js'
 import { RECUR_PRESETS, recurKey, describeRecur } from '../lib/recur.js'
 import { uid } from '../lib/store.js'
 
@@ -129,8 +129,16 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
             <input
               type="date"
               value={task.due || ''}
+              min="1900-01-01"
+              max="9999-12-31"
               aria-labelledby="due-label"
-              onChange={(e) => setDue(e.target.value || null)}
+              onChange={(e) => {
+                const v = e.target.value
+                // Ignore half-typed or out-of-range dates (e.g. a 6-digit year)
+                // so only a real calendar date is ever saved.
+                if (!v) setDue(null)
+                else if (isISODate(v)) setDue(v)
+              }}
             />
             <div className="seg" role="group" aria-label="Quick dates">
               <button type="button" className={task.due === today ? 'on' : ''} onClick={() => setDue(today)}>

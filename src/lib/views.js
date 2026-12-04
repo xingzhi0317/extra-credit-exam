@@ -31,7 +31,7 @@ export function parseSearch(q) {
 }
 
 export function matchesSearch(t, s) {
-  if (s.tags.some((tag) => !t.tags.includes(tag))) return false
+  if (s.tags.some((tag) => !t.tags.some((x) => x.startsWith(tag)))) return false
   if (s.people.some((p) => !(t.waitingOn || '').toLowerCase().startsWith(p))) return false
   if (!s.words.length) return true
   const hay = [t.title, t.notes, t.waitingOn || '', ...t.tags, ...t.subtasks.map((x) => x.text)].join(' ').toLowerCase()
