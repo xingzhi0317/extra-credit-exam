@@ -22,7 +22,13 @@ export function parseSearch(q) {
   const tags = []
   const people = []
   const words = []
-  for (const w of q.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+  // @"Mary Ann" keeps a name with spaces together (person chips search that way).
+  for (const m of q.trim().toLowerCase().matchAll(/@"([^"]*)"?|\S+/g)) {
+    if (m[1] !== undefined) {
+      if (m[1].trim()) people.push(m[1].trim())
+      continue
+    }
+    const w = m[0]
     if (w.startsWith('#') && w.length > 1) tags.push(w.slice(1))
     else if (w.startsWith('@') && w.length > 1) people.push(w.slice(1))
     else words.push(w)
@@ -32,9 +38,11 @@ export function parseSearch(q) {
 
 // A #tag term matches that exact tag when it exists (clicking #work must not
 // also show #workshop), otherwise any tag starting with it (while typing).
-export function matchesSearch(t, s, knownTags = new Set()) {
+// People work the same way: clicking "Al" must not also show Alex.
+export function matchesSearch(t, s, knownTags = new Set(), knownPeople = new Set()) {
   if (s.tags.some((tag) => !t.tags.some((x) => (knownTags.has(tag) ? x === tag : x.startsWith(tag))))) return false
-  if (s.people.some((p) => !(t.waitingOn || '').trim().toLowerCase().startsWith(p))) return false
+  const who = (t.waitingOn || '').trim().toLowerCase()
+  if (s.people.some((p) => (knownPeople.has(p) ? who !== p : !who.startsWith(p)))) return false
   if (!s.words.length) return true
   const hay = [t.title, t.notes, t.waitingOn || '', ...t.tags, ...t.subtasks.map((x) => x.text)].join(' ').toLowerCase()
   return s.words.every((w) => hay.includes(w))
@@ -46,7 +54,8 @@ export function buildSections(view, tasks, today, query) {
   if (query.trim()) {
     const s = parseSearch(query)
     const knownTags = new Set(tasks.flatMap((t) => t.tags))
-    const hits = tasks.filter((t) => matchesSearch(t, s, knownTags))
+    const knownPeople = new Set(tasks.map((t) => (t.waitingOn || '').trim().toLowerCase()).filter(Boolean))
+    const hits = tasks.filter((t) => matchesSearch(t, s, knownTags, knownPeople))
     return [
       { key: 'search-open', title: 'Open', tasks: hits.filter((t) => !t.done).sort(byDueNullsLast) },
       { key: 'search-done', title: 'Completed', tasks: hits.filter((t) => t.done).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)) },

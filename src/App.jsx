@@ -599,7 +599,7 @@ export default function App() {
                     onToggle={onToggle}
                     onSnooze={onSnooze}
                     onTag={(tag) => setQuery('#' + tag)}
-                    onPerson={(p) => setQuery('@' + p)}
+                    onPerson={(p) => setQuery(/\s/.test(p.trim()) ? `@"${p.trim()}"` : '@' + p.trim())}
                     showPerson={sec.kind !== 'person'}
                   />
                 ))}
