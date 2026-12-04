@@ -638,6 +638,7 @@ export default function App() {
           <div className="scrim" onClick={closeEditor} aria-hidden="true" />
           <TaskEditor
             key={openTask.id}
+            notSaving={problem === 'save-failed' || problem === 'storage-unavailable'}
             task={openTask}
             today={today}
             people={people}

@@ -14,7 +14,7 @@ const parseTags = (s) => [...new Set(s.split(/[\s,]+/).map((x) => x.replace(/^#+
 
 // Side panel (full screen on phones). Every field saves as you type; there is
 // no Save button to forget.
-export default function TaskEditor({ task, today, people, onPatch, onClose, onToggle, onDelete, onDuplicate, onCopy, onEmail, focusTitle }) {
+export default function TaskEditor({ task, today, people, onPatch, onClose, onToggle, onDelete, onDuplicate, onCopy, onEmail, focusTitle, notSaving = false }) {
   const [title, setTitle] = useState(task.title)
   const [tagText, setTagText] = useState(task.tags.join(' '))
   const [newSub, setNewSub] = useState('')
@@ -87,8 +87,9 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
         <button type="button" className="btn ghost" onClick={onClose} aria-label="Close details (Esc)">
           ← Back
         </button>
-        <span className="saved-note" aria-live="polite">
-          Saved automatically
+        {/* On a phone this panel covers the app's warning banner, so say it here too. */}
+        <span className={`saved-note${notSaving ? ' not-saved' : ''}`} aria-live="polite">
+          {notSaving ? 'Not saved — download a backup' : 'Saved automatically'}
         </span>
       </div>
 

@@ -1034,3 +1034,7 @@ button.meta:hover {
     transition: none !important;
   }
 }
+.saved-note.not-saved {
+  color: var(--danger);
+  font-weight: 600;
+}
