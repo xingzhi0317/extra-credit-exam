@@ -30,9 +30,13 @@ const stripPunct = (s) => s.replace(/[.,;:!?)\]]+$/, '')
 // Build a date for month/day, rolling into next year if it has already passed.
 function upcomingMonthDay(m, d, today) {
   const y = fromISO(today).getFullYear()
-  for (const year of [y, y + 1]) {
+  // Up to the next leap year, so "feb 29" always finds one.
+  for (let year = y; year <= y + 4; year++) {
     const dt = new Date(year, m, d)
-    if (dt.getMonth() !== m) return null // e.g. Feb 30
+    if (dt.getMonth() !== m) {
+      if (m === 1 && d === 29) continue
+      return null // e.g. Feb 30
+    }
     const iso = toISO(dt)
     if (iso >= today) return iso
   }
@@ -53,7 +57,8 @@ const DATE_RULES = [
   { re: /^(?:due\s+|by\s+)?next\s+week$/i, f: (m, t) => nextWeekday(t, 1) },
   { re: /^(?:due\s+|by\s+)?next\s+month$/i, f: (m, t) => addMonths(t.slice(0, 8) + '01', 1) },
   {
-    re: /^(?:(?:due|on|by|over)\s+)?(?:this|the)\s+weekend$/i,
+    // "the weekend" only with a preposition: "Fix the weekend schedule" is a title.
+    re: /^(?:(?:(?:due|on|by|over)\s+)?this|(?:due|on|by|over)\s+the)\s+weekend$/i,
     f: (m, t) => {
       const sat = saturdayOfThisWeekend(t)
       return sat < t ? t : sat
