@@ -331,7 +331,10 @@ export default function App() {
       // hidden behind it; only Esc and undo/redo apply.
       if (openId) return
 
-      const sel = flat.find((t) => t.id === selectedId)
+      // Keys act on the row that has keyboard focus (its checkbox, snooze,
+      // tag...), falling back to the remembered selection.
+      const rowId = e.target?.closest?.('[data-task-id]')?.getAttribute('data-task-id')
+      const sel = (rowId && flat.find((t) => t.id === rowId)) || flat.find((t) => t.id === selectedId)
       const idx = sel ? flat.indexOf(sel) : -1
 
       switch (e.key) {
@@ -363,7 +366,7 @@ export default function App() {
           break
         case 'Enter':
         case 'e':
-          if (sel && (e.key === 'e' || e.target === document.body || e.target.closest?.('.task'))) {
+          if (sel && (e.key === 'e' || e.target === document.body || e.target.classList?.contains('task-title'))) {
             e.preventDefault()
             openEditor(sel.id, true)
           }

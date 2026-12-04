@@ -14,6 +14,7 @@ function TaskItem({ task: t, today, selected, onSelect, onOpen, onToggle, onSnoo
     <li
       className={`task${selected ? ' selected' : ''}${t.done ? ' done' : ''} p${t.priority}`}
       data-task-id={t.id}
+      onFocus={() => onSelect(t.id)}
       onClick={() => {
         onSelect(t.id)
         onOpen(t.id)
@@ -44,7 +45,6 @@ function TaskItem({ task: t, today, selected, onSelect, onOpen, onToggle, onSnoo
             onSelect(t.id)
             onOpen(t.id)
           }}
-          onFocus={() => onSelect(t.id)}
         >
           {t.title}
         </button>
