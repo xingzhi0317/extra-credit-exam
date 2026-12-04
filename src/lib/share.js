@@ -8,7 +8,16 @@ function dueBit(t, today) {
   if (!t.due) return ''
   const diff = diffDays(t.due, today)
   if (diff < 0) return ` (was due ${shortDate(t.due, today)})`
-  return ` (due ${dueLabel(t.due, today)}${diff > 1 ? `, ${shortDate(t.due, today)}` : ''})`
+  const label = dueLabel(t.due, today)
+  const date = shortDate(t.due, today)
+  // dueLabel is already the plain date from a week out; don't say it twice.
+  return ` (due ${label}${diff > 1 && label !== date ? `, ${date}` : ''})`
+}
+
+function dueLine(t, today) {
+  const label = dueLabel(t.due, today)
+  const date = shortDate(t.due, today)
+  return `Due: ${label}${t.due !== today && label !== date ? ` (${date})` : ''}`
 }
 
 export function nudgeText(person, tasks, today) {
@@ -24,7 +33,7 @@ export function nudgeText(person, tasks, today) {
 export function taskText(t, today) {
   const out = [t.title]
   const meta = []
-  if (t.due) meta.push(`Due: ${dueLabel(t.due, today)}${t.due !== today ? ` (${shortDate(t.due, today)})` : ''}`)
+  if (t.due) meta.push(dueLine(t, today))
   if (t.waitingOn) meta.push(`Waiting on: ${t.waitingOn}`)
   if (t.recur) meta.push(`Repeats: ${describeRecur(t.recur, t.slot)}`)
   if (meta.length) out.push(meta.join(' · '))
