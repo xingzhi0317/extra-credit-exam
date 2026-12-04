@@ -24,6 +24,15 @@ import Toasts from './components/Toasts.jsx'
 const isTyping = (el) =>
   el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 
+// Ctrl/⌘+Z in a text box that has text in it is the browser's own typing
+// undo. Anywhere else (the empty add box right after adding a task, a date
+// field, a select) it undoes the last change to the tasks.
+const hasTextUndo = (el) =>
+  !!el &&
+  (el.isContentEditable ||
+    (el.tagName === 'TEXTAREA' && el.value !== '') ||
+    (el.tagName === 'INPUT' && /^(text|search|email|url|tel|password)$/i.test(el.type) && el.value !== ''))
+
 // "Today" has to roll over at midnight even if the tab stays open for days.
 function useToday() {
   const [today, setToday] = useState(todayISO)
@@ -305,13 +314,13 @@ export default function App() {
       const typing = isTyping(e.target)
       if (helpOpen) return // the dialog handles its own keys
 
-      if (mod && !e.altKey && e.key.toLowerCase() === 'z' && !typing) {
+      if (mod && !e.altKey && e.key.toLowerCase() === 'z' && !hasTextUndo(e.target)) {
         e.preventDefault()
         if (e.shiftKey) doRedo()
         else doUndo()
         return
       }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'y' && !typing) {
+      if (mod && !e.altKey && e.key.toLowerCase() === 'y' && !hasTextUndo(e.target)) {
         e.preventDefault()
         doRedo()
         return

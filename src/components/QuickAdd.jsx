@@ -89,8 +89,10 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
           }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
-              if (text) setText('')
-              else e.currentTarget.blur()
+              if (text) {
+                setText('')
+                setIgnored(new Set())
+              } else e.currentTarget.blur()
             }
           }}
           placeholder="Add a task — e.g. “Send contract @Alex fri #legal !1”"
