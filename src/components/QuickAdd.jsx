@@ -6,28 +6,42 @@ import { describeRecur } from '../lib/recur.js'
 const DRAFT_KEY = 'taskmanager.draft'
 const PRIORITY_NAMES = { 1: 'Low', 2: 'Medium', 3: 'High' }
 
+// The draft keeps both the text and which recognised pieces the user switched
+// off, so a reload can't silently turn "every monday" back into a rule.
+const KINDS = ['due', 'recur', 'waitingOn', 'priority', 'tags']
 function readDraft() {
   try {
-    return localStorage.getItem(DRAFT_KEY) || ''
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return { text: '', ignored: [] }
+    try {
+      const d = JSON.parse(raw)
+      if (d && typeof d === 'object' && typeof d.text === 'string') {
+        return { text: d.text, ignored: Array.isArray(d.ignored) ? d.ignored.filter((k) => KINDS.includes(k)) : [] }
+      }
+    } catch {
+      /* older plain-text draft */
+    }
+    return { text: raw, ignored: [] }
   } catch {
-    return ''
+    return { text: '', ignored: [] }
   }
 }
 
 // One line to capture a task without touching the mouse. Whatever is typed
 // is kept as a draft, so a reload or closed tab doesn't eat it.
 const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
-  const [text, setText] = useState(readDraft)
-  const [ignored, setIgnored] = useState(() => new Set())
+  const [initialDraft] = useState(readDraft)
+  const [text, setText] = useState(initialDraft.text)
+  const [ignored, setIgnored] = useState(() => new Set(initialDraft.ignored))
 
   useEffect(() => {
     try {
-      if (text) localStorage.setItem(DRAFT_KEY, text)
+      if (text) localStorage.setItem(DRAFT_KEY, JSON.stringify({ text, ignored: [...ignored] }))
       else localStorage.removeItem(DRAFT_KEY)
     } catch {
       /* draft is a nicety */
     }
-  }, [text])
+  }, [text, ignored])
 
   const parsed = useMemo(() => parseQuickAdd(text, today, ignored), [text, today, ignored])
 

@@ -61,23 +61,54 @@ export function normalizeState(raw) {
   return { version: SCHEMA_VERSION, tasks }
 }
 
-// Strict check for files the user restores: every entry must be a valid task,
-// otherwise nothing is restored and the user is told which entry is wrong.
+// Strict check for files the user restores. Nothing is coerced: if any entry
+// has a missing title or a field of the wrong type, nothing is restored and
+// the user is told exactly which entry and field are wrong.
+const FIELD_CHECKS = {
+  id: (v) => typeof v === 'string' && v.length > 0,
+  title: (v) => typeof v === 'string' && v.trim().length > 0,
+  notes: (v) => typeof v === 'string',
+  due: (v) => v === null || isISODate(v),
+  priority: (v) => [0, 1, 2, 3].includes(v),
+  tags: (v) => Array.isArray(v) && v.every((x) => typeof x === 'string'),
+  waitingOn: (v) => v === null || typeof v === 'string',
+  recur: (v) => v === null || (normalizeRecur(v) !== null && normalizeRecur(v).interval === v.interval),
+  subtasks: (v) =>
+    Array.isArray(v) && v.every((x) => x && typeof x === 'object' && typeof x.text === 'string' && (x.done === undefined || typeof x.done === 'boolean')),
+  done: (v) => typeof v === 'boolean',
+  completedAt: (v) => v === null || (typeof v === 'number' && Number.isFinite(v)),
+  createdAt: (v) => typeof v === 'number' && Number.isFinite(v),
+  updatedAt: (v) => typeof v === 'number' && Number.isFinite(v),
+  slips: (v) => Number.isInteger(v) && v >= 0,
+  nextId: (v) => v === null || typeof v === 'string',
+}
+
+function entryProblem(t) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return 'is not a task'
+  if (!('title' in t)) return 'has no title'
+  for (const [field, ok] of Object.entries(FIELD_CHECKS)) {
+    if (field in t && t[field] !== undefined && !ok(t[field])) return `has an invalid “${field}” (${JSON.stringify(t[field])?.slice(0, 40)})`
+  }
+  return null
+}
+
 export function validateBackup(raw) {
   const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' && Array.isArray(raw.tasks) ? raw.tasks : null
   if (!list) return { error: 'This file is not a task backup (no task list found).' }
-  if (!list.length) return { error: 'This backup contains no tasks.' }
-  const bad = []
+  // An empty list is only trusted when it is clearly this app's own export.
+  if (!list.length && !(raw && raw.app === 'task-manager')) return { error: 'This backup contains no tasks.' }
+  const problems = []
   list.forEach((t, i) => {
-    if (!t || typeof t !== 'object' || typeof t.title !== 'string' || !t.title.trim()) bad.push(i + 1)
+    const p = entryProblem(t)
+    if (p) problems.push(`#${i + 1} ${p}`)
   })
-  if (bad.length) {
-    const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? `, and ${bad.length - 5} more` : '')
-    return { error: `Task ${bad.length === 1 ? 'entry' : 'entries'} #${shown} ${bad.length === 1 ? 'has' : 'have'} no title, so the backup was not restored.` }
+  if (problems.length) {
+    const more = problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''
+    return { error: `Task ${problems.slice(0, 3).join('; ')}${more}, so the backup was not restored.` }
   }
-  const state = normalizeState(list)
-  if (state.tasks.length !== list.length) return { error: 'This backup contains duplicate task ids, so it was not restored.' }
-  return { state }
+  const ids = list.filter((t) => typeof t.id === 'string').map((t) => t.id)
+  if (new Set(ids).size !== ids.length) return { error: 'This backup contains duplicate task ids, so it was not restored.' }
+  return { state: normalizeState(list) }
 }
 
 function sampleTasks() {
