@@ -7,8 +7,30 @@ const DRAFT_KEY = 'taskmanager.draft'
 const PRIORITY_NAMES = { 1: 'Low', 2: 'Medium', 3: 'High' }
 
 // The draft keeps both the text and which recognised pieces the user switched
-// off, so a reload can't silently turn "every monday" back into a rule.
+// off (with the words each × was pressed on), so a reload can't silently turn
+// "every monday" back into a rule.
 const KINDS = ['due', 'recur', 'waitingOn', 'priority', 'tags']
+function readIgnored(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((x) => (Array.isArray(x) ? x : [x, []])) // older drafts stored just the kind
+    .filter(([k, words]) => KINDS.includes(k) && Array.isArray(words) && words.every((w) => typeof w === 'string'))
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Are these words still in the text, as whole words (any case or spacing)?
+function hasWords(text, words) {
+  const body = words.trim().split(/\s+/).map(escapeRe).join('\\s+')
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${body}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(text)
+}
+// An × lasts while the words it was pressed on are still there. Once they are
+// deleted or the text is replaced, the next task is read fresh.
+function prune(ignored, text) {
+  if (!text) return ignored.size ? new Map() : ignored
+  const next = new Map([...ignored].filter(([, words]) => !words.length || words.some((w) => hasWords(text, w))))
+  return next.size === ignored.size ? ignored : next
+}
+
 function readDraft() {
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
@@ -16,7 +38,7 @@ function readDraft() {
     try {
       const d = JSON.parse(raw)
       if (d && typeof d === 'object' && typeof d.text === 'string') {
-        return { text: d.text, ignored: Array.isArray(d.ignored) ? d.ignored.filter((k) => KINDS.includes(k)) : [] }
+        return { text: d.text, ignored: readIgnored(d.ignored) }
       }
     } catch {
       /* older plain-text draft */
@@ -32,7 +54,7 @@ function readDraft() {
 const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
   const [initialDraft] = useState(readDraft)
   const [text, setText] = useState(initialDraft.text)
-  const [ignored, setIgnored] = useState(() => new Set(initialDraft.ignored))
+  const [ignored, setIgnored] = useState(() => new Map(initialDraft.ignored))
 
   useEffect(() => {
     try {
@@ -43,7 +65,7 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
     }
   }, [text, ignored])
 
-  const parsed = useMemo(() => parseQuickAdd(text, today, ignored), [text, today, ignored])
+  const parsed = useMemo(() => parseQuickAdd(text, today, new Set(ignored.keys())), [text, today, ignored])
 
   const submit = (e) => {
     e.preventDefault()
@@ -57,7 +79,7 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
       recur: parsed.recur,
     })
     setText('')
-    setIgnored(new Set())
+    setIgnored(new Map())
   }
 
   const chips = []
@@ -72,8 +94,12 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
   if (parsed.priority) chips.push({ kind: 'priority', label: `⚑ ${PRIORITY_NAMES[parsed.priority]} priority` })
   if (parsed.tags.length) chips.push({ kind: 'tags', label: parsed.tags.map((t) => '#' + t).join(' ') })
 
-  const ignore = (kind) => setIgnored((s) => new Set(s).add(kind))
-  const disabled = [...ignored]
+  const ignore = (kind) => {
+    const m = parsed.matches.find((x) => x.kind === kind)
+    const words = !m ? [] : kind === 'tags' ? m.text.split(/\s+/) : [m.text]
+    setIgnored((s) => new Map(s).set(kind, words))
+  }
+  const disabled = [...ignored.keys()]
 
   return (
     <form className="quickadd" onSubmit={submit} role="search" aria-label="Add a task">
@@ -84,14 +110,15 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
           className="quickadd-input"
           value={text}
           onChange={(e) => {
-            setText(e.target.value)
-            if (!e.target.value) setIgnored(new Set())
+            const v = e.target.value
+            setText(v)
+            setIgnored((s) => prune(s, v))
           }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               if (text) {
                 setText('')
-                setIgnored(new Set())
+                setIgnored(new Map())
               } else e.currentTarget.blur()
             }
           }}
@@ -123,7 +150,7 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
             </span>
           ))}
           {disabled.length > 0 && (
-            <button type="button" className="linklike small" onClick={() => setIgnored(new Set())}>
+            <button type="button" className="linklike small" onClick={() => setIgnored(new Map())}>
               re-detect
             </button>
           )}
