@@ -297,7 +297,8 @@ export function updateTask(state, id, patch, today = todayISO(), { slip = false 
     if (t.id !== id) return t
     const p = { ...patch }
     const dueChanged = 'due' in p && p.due !== t.due
-    if (dueChanged) p.slips = slipsAfter(t, p.due)
+    // The editor's date field passes its own count (see TaskEditor typeDue).
+    if (dueChanged && !('slips' in patch)) p.slips = slipsAfter(t, p.due)
     const due = 'due' in p ? p.due : t.due
     if ('recur' in p) {
       p.recur = withAnchor(normalizeRecur(p.recur), due)

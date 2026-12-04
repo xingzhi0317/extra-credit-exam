@@ -49,6 +49,16 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
   const patch = (p, field) => onPatch(task.id, p, field ? `edit:${task.id}:${field}` : null)
 
   const setDue = (due) => patch({ due })
+  // Typing a date (12/25/2026) changes the field once per segment. Treat one
+  // visit to the field as one edit: a single undo step, and "pushed back"
+  // counted against the date it had before, not the half-typed ones.
+  const dueBurst = useRef(null)
+  const typeDue = (due) => {
+    if (!dueBurst.current) dueBurst.current = { key: `edit:${task.id}:due:${Date.now()}`, due: task.due, slips: task.slips }
+    const b = dueBurst.current
+    const slips = !task.done && b.due && due && due > b.due ? b.slips + 1 : b.slips
+    onPatch(task.id, { due, slips }, b.key)
+  }
   const setRecur = (key) => {
     const preset = RECUR_PRESETS.find((p) => p.key === key)
     if (!preset) return
@@ -144,9 +154,11 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
                 const v = e.target.value
                 // Ignore half-typed or out-of-range dates (e.g. a 6-digit year)
                 // so only a real calendar date is ever saved.
-                if (!v) setDue(null)
-                else if (isISODate(v)) setDue(v)
+                if (!v) typeDue(null)
+                else if (isISODate(v) && v >= '1900') typeDue(v)
               }}
+              onFocus={() => (dueBurst.current = null)}
+              onBlur={() => (dueBurst.current = null)}
             />
             <div className="seg" role="group" aria-label="Quick dates">
               <button type="button" className={task.due === today ? 'on' : ''} onClick={() => setDue(today)}>
