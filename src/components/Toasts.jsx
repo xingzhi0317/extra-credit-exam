@@ -2,9 +2,9 @@ import { useEffect } from 'react'
 
 function Toast({ toast, onDismiss }) {
   useEffect(() => {
-    const id = setTimeout(() => onDismiss(toast.id), toast.action ? 7000 : 3500)
+    const id = setTimeout(() => onDismiss(toast.id), toast.action || toast.tone === 'bad' ? 8000 : 3500)
     return () => clearTimeout(id)
-  }, [toast.id, toast.action, onDismiss])
+  }, [toast.id, toast.action, toast.tone, onDismiss])
 
   return (
     <div className={`toast ${toast.tone || ''}`} role="status">

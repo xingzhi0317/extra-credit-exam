@@ -9,7 +9,7 @@ import {
   deleteTasks,
   duplicateTask,
   rescheduleMany,
-  normalizeState,
+  validateBackup,
   uid,
 } from './lib/store.js'
 import { todayISO, addDays, dueLabel, toISO } from './lib/dates.js'
@@ -248,16 +248,22 @@ export default function App() {
 
   const restore = async (file) => {
     if (!file) return
+    let raw
     try {
-      const next = normalizeState(JSON.parse(await file.text()))
-      if (!next || !next.tasks.length) throw new Error('not a backup')
-      if (!window.confirm(`Replace your ${tasks.length} current tasks with ${next.tasks.length} from “${file.name}”? You can undo this right after.`)) return
-      commit(() => next, { label: 'restore backup' })
-      setOpenId(null)
-      toast(`Restored ${next.tasks.length} tasks`, { action: undoAction })
+      raw = JSON.parse(await file.text())
     } catch {
-      toast('That file is not a task backup, so nothing was changed.', { tone: 'bad' })
+      toast('That file is not valid JSON, so nothing was changed.', { tone: 'bad' })
+      return
     }
+    const { state: next, error } = validateBackup(raw)
+    if (error) {
+      toast(`${error} Your current tasks are unchanged.`, { tone: 'bad' })
+      return
+    }
+    if (!window.confirm(`Replace your ${tasks.length} current tasks with ${next.tasks.length} from “${file.name}”? You can undo this right after.`)) return
+    commit(() => next, { label: 'restore backup' })
+    setOpenId(null)
+    toast(`Restored ${next.tasks.length} tasks`, { action: undoAction })
   }
 
   // Warn before closing only when we know saving is broken.

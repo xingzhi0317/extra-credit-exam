@@ -1,4 +1,4 @@
-import { addDays, addMonths, isWeekend, fromISO } from './dates.js'
+import { addDays, addMonths, isWeekend, fromISO, diffDays } from './dates.js'
 
 // recur = { freq: 'day' | 'weekday' | 'week' | 'month' | 'year', interval: number, anchor?: dayOfMonth }
 
@@ -62,9 +62,19 @@ function step(iso, recur) {
 // task's own rhythm, but never in the past: finishing a daily task that is
 // five days overdue schedules it for tomorrow, not for four days ago.
 export function nextOccurrence(due, recur, today) {
-  let next = step(due || today, recur)
-  let guard = 0
-  while (next <= today && guard++ < 5000) next = step(next, recur)
+  const base = due || today
+  const n = recur.interval || 1
+  // Fixed-length rules jump straight past today, however long it was overdue.
+  if (recur.freq === 'day' || recur.freq === 'week') {
+    const len = recur.freq === 'day' ? n : 7 * n
+    const behind = diffDays(today, base)
+    if (behind >= 0) return addDays(base, (Math.floor(behind / len) + 1) * len)
+    return addDays(base, len)
+  }
+  if (recur.freq === 'weekday') return step(base < today ? today : base, recur)
+  // Months/years: catch up by whole steps (cheap even after centuries).
+  let next = step(base, recur)
+  while (next <= today) next = step(next, recur)
   return next
 }
 

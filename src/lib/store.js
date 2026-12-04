@@ -10,30 +10,32 @@ export function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2)
 }
 
-const str = (v, max = 5000) => (typeof v === 'string' ? v.slice(0, max) : '')
+// Never truncate what the user typed: anything the editor accepts must come
+// back identical after a reload.
+const str = (v) => (typeof v === 'string' ? v : '')
 
 // Defensive: anything read from storage or an imported file goes through
 // here, so one malformed task can never crash the app.
 export function normalizeTask(t) {
   if (!t || typeof t !== 'object') return null
-  const title = str(t.title, 500).trim()
+  const title = str(t.title).trim()
   if (!title) return null
   const now = Date.now()
   return {
     id: typeof t.id === 'string' && t.id ? t.id : uid(),
     title,
-    notes: str(t.notes, 20000),
+    notes: str(t.notes),
     due: isISODate(t.due) ? t.due : null,
     priority: [0, 1, 2, 3].includes(t.priority) ? t.priority : 0,
     tags: Array.isArray(t.tags)
       ? [...new Set(t.tags.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().toLowerCase().replace(/^#/, '')))]
       : [],
-    waitingOn: str(t.waitingOn, 100).trim() || null,
+    waitingOn: str(t.waitingOn).trim() || null,
     recur: normalizeRecur(t.recur),
     subtasks: Array.isArray(t.subtasks)
       ? t.subtasks
           .filter((s) => s && typeof s.text === 'string')
-          .map((s) => ({ id: typeof s.id === 'string' ? s.id : uid(), text: s.text.slice(0, 500), done: !!s.done }))
+          .map((s) => ({ id: typeof s.id === 'string' ? s.id : uid(), text: s.text, done: !!s.done }))
       : [],
     done: !!t.done,
     completedAt: typeof t.completedAt === 'number' ? t.completedAt : null,
@@ -57,6 +59,25 @@ export function normalizeState(raw) {
     }
   }
   return { version: SCHEMA_VERSION, tasks }
+}
+
+// Strict check for files the user restores: every entry must be a valid task,
+// otherwise nothing is restored and the user is told which entry is wrong.
+export function validateBackup(raw) {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' && Array.isArray(raw.tasks) ? raw.tasks : null
+  if (!list) return { error: 'This file is not a task backup (no task list found).' }
+  if (!list.length) return { error: 'This backup contains no tasks.' }
+  const bad = []
+  list.forEach((t, i) => {
+    if (!t || typeof t !== 'object' || typeof t.title !== 'string' || !t.title.trim()) bad.push(i + 1)
+  })
+  if (bad.length) {
+    const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? `, and ${bad.length - 5} more` : '')
+    return { error: `Task ${bad.length === 1 ? 'entry' : 'entries'} #${shown} ${bad.length === 1 ? 'has' : 'have'} no title, so the backup was not restored.` }
+  }
+  const state = normalizeState(list)
+  if (state.tasks.length !== list.length) return { error: 'This backup contains duplicate task ids, so it was not restored.' }
+  return { state }
 }
 
 function sampleTasks() {

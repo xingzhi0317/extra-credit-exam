@@ -103,6 +103,9 @@ function findPhrase(words, used, test) {
 export function parseQuickAdd(input, today, ignored = new Set()) {
   const words = input.trim().split(/\s+/).filter(Boolean)
   const used = words.map(() => false)
+  // Words the user asked us not to interpret: they stay in the title, and no
+  // other rule may claim them either (e.g. "monday" in "every monday").
+  const keep = words.map(() => false)
   const result = { title: '', due: null, priority: 0, tags: [], waitingOn: null, recur: null, matches: [] }
 
   const mark = (start, len) => {
@@ -127,13 +130,15 @@ export function parseQuickAdd(input, today, ignored = new Set()) {
   if (result.tags.length) result.matches.push({ kind: 'tags', text: result.tags.map((t) => '#' + t).join(' ') })
 
   let recurDue = null
-  if (!ignored.has('recur')) {
-    const r = findPhrase(words, used, (p) => {
-      const m = p.match(RECUR_RE)
-      return m ? parseRecur(m, today) : null
-    })
-    if (r) {
-      mark(r.start, r.len)
+  const r = findPhrase(words, used, (p) => {
+    const m = p.match(RECUR_RE)
+    return m ? parseRecur(m, today) : null
+  })
+  if (r) {
+    mark(r.start, r.len)
+    if (ignored.has('recur')) {
+      for (let k = r.start; k < r.start + r.len; k++) keep[k] = true
+    } else {
       result.recur = r.hit.recur
       recurDue = r.hit.due || null
       result.matches.push({ kind: 'recur', text: r.phrase })
@@ -161,6 +166,6 @@ export function parseQuickAdd(input, today, ignored = new Set()) {
   if (!result.due && recurDue) result.due = recurDue
   if (!result.due && result.recur) result.due = today
 
-  result.title = words.filter((_, i) => !used[i]).join(' ')
+  result.title = words.filter((_, i) => !used[i] || keep[i]).join(' ')
   return result
 }
