@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isISODate, todayISO, addDays, diffDays } from './dates.js'
+import { isISODate, todayISO, addDays, diffDays, fromISO } from './dates.js'
 import { normalizeRecur, nextOccurrence, withAnchor } from './recur.js'
 
 export const STORAGE_KEY = 'taskmanager.v1'
@@ -21,17 +21,23 @@ export function normalizeTask(t) {
   const title = str(t.title).trim()
   if (!title) return null
   const now = Date.now()
+  const due = isISODate(t.due) ? t.due : null
+  const recur = normalizeRecur(t.recur)
+  // Repeating tasks saved without a schedule date (older data, the welcome
+  // examples) start their schedule at their due date.
+  const slot = isISODate(t.slot) ? t.slot : recur ? due : null
+  if (recur && (recur.freq === 'month' || recur.freq === 'year') && !recur.anchor && slot) recur.anchor = fromISO(slot).getDate()
   return {
     id: typeof t.id === 'string' && t.id ? t.id : uid(),
     title,
     notes: str(t.notes),
-    due: isISODate(t.due) ? t.due : null,
+    due,
     priority: [0, 1, 2, 3].includes(t.priority) ? t.priority : 0,
     tags: Array.isArray(t.tags)
-      ? [...new Set(t.tags.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().toLowerCase().replace(/^#/, '')))]
+      ? [...new Set(t.tags.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().toLowerCase().replace(/^#+/, '')).filter(Boolean))]
       : [],
     waitingOn: str(t.waitingOn).trim() || null,
-    recur: normalizeRecur(t.recur),
+    recur,
     subtasks: Array.isArray(t.subtasks)
       ? t.subtasks
           .filter((s) => s && typeof s.text === 'string')
@@ -43,6 +49,7 @@ export function normalizeTask(t) {
     updatedAt: typeof t.updatedAt === 'number' ? t.updatedAt : now,
     slips: Number.isInteger(t.slips) && t.slips > 0 ? t.slips : 0,
     nextId: typeof t.nextId === 'string' ? t.nextId : null,
+    slot,
   }
 }
 
@@ -81,6 +88,7 @@ const FIELD_CHECKS = {
   updatedAt: (v) => typeof v === 'number' && Number.isFinite(v),
   slips: (v) => Number.isInteger(v) && v >= 0,
   nextId: (v) => v === null || typeof v === 'string',
+  slot: (v) => v === null || isISODate(v),
 }
 
 function entryProblem(t) {
@@ -270,28 +278,36 @@ export function addTask(state, fields) {
   const task = normalizeTask({ ...fields, id: uid(), createdAt: Date.now() })
   if (!task) return state
   task.recur = withAnchor(task.recur, task.due)
+  task.slot = task.recur ? task.due : null
   return { ...state, tasks: [task, ...state.tasks] }
 }
 
 // Pushing an open task's due date later counts as a "slip"; the count is shown
 // so chronically postponed tasks become visible instead of quietly piling up.
-function applyDueChange(t, due, today) {
-  let slips = t.slips
-  if (!t.done && t.due && due && due > t.due) slips += 1
-  return { due, slips, recur: withAnchor(t.recur, due) }
+function slipsAfter(t, due) {
+  return !t.done && t.due && due && due > t.due ? t.slips + 1 : t.slips
 }
 
-export function updateTask(state, id, patch, today = todayISO()) {
+// `slip: true` is for postponing (→ Tomorrow, "s", "t", Move all to today):
+// only this occurrence moves. Editing the date in the task panel, or choosing
+// a repeat rule, sets the schedule itself.
+export function updateTask(state, id, patch, today = todayISO(), { slip = false } = {}) {
   let changed = false
   const tasks = state.tasks.map((t) => {
     if (t.id !== id) return t
-    let p = { ...patch }
-    if ('due' in p && p.due !== t.due) {
-      const { due, slips } = applyDueChange(t, p.due, today)
-      p = { ...p, due, slips }
-    }
-    if ('due' in p || 'recur' in p) {
-      p.recur = withAnchor(normalizeRecur('recur' in p ? p.recur : t.recur), 'due' in p ? p.due : t.due)
+    const p = { ...patch }
+    const dueChanged = 'due' in p && p.due !== t.due
+    if (dueChanged) p.slips = slipsAfter(t, p.due)
+    const due = 'due' in p ? p.due : t.due
+    if ('recur' in p) {
+      p.recur = withAnchor(normalizeRecur(p.recur), due)
+      p.slot = p.recur ? due : null
+    } else if ('slot' in p) {
+      // "Repeat from this date instead"
+      p.recur = withAnchor(t.recur, p.slot)
+    } else if (dueChanged && !slip && t.recur) {
+      p.recur = withAnchor(t.recur, due)
+      p.slot = due
     }
     const next = touch(t, p)
     if ('title' in p && !next.title.trim()) return t
@@ -304,11 +320,12 @@ export function updateTask(state, id, patch, today = todayISO()) {
   return changed ? { ...state, tasks } : state
 }
 
-export function rescheduleMany(state, ids, due, today = todayISO()) {
+// Postpones several tasks at once; like any postpone, schedules stay put.
+export function rescheduleMany(state, ids, due) {
   const set = new Set(ids)
   return {
     ...state,
-    tasks: state.tasks.map((t) => (set.has(t.id) && t.due !== due ? touch(t, applyDueChange(t, due, today)) : t)),
+    tasks: state.tasks.map((t) => (set.has(t.id) && t.due !== due ? touch(t, { due, slips: slipsAfter(t, due) }) : t)),
   }
 }
 
@@ -335,7 +352,7 @@ export function toggleDone(state, id, today = todayISO()) {
   if (!t.recur) {
     return { state: { ...state, tasks: state.tasks.map((x) => (x.id === id ? done : x)) }, next: null }
   }
-  const nextDue = nextOccurrence(t.due, t.recur, today)
+  const nextDue = nextOccurrence(t.slot || t.due, t.recur, today)
   const stamp = Date.now()
   const following = {
     ...t,
@@ -346,6 +363,7 @@ export function toggleDone(state, id, today = todayISO()) {
     slips: 0,
     subtasks: t.subtasks.map((s) => ({ ...s, id: uid(), done: false })),
     nextId: null,
+    slot: nextDue,
     createdAt: stamp,
     updatedAt: stamp,
   }

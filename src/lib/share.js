@@ -17,7 +17,8 @@ export function nudgeText(person, tasks, today) {
     tasks.length === 1
       ? `Hi ${person}, a quick check-in on something I'm waiting on from you:`
       : `Hi ${person}, a quick check-in on a few things I'm waiting on from you:`
-  return `${intro}\n\n${lines.join('\n')}\n\nCould you let me know where these stand? Thanks!`
+  const ask = tasks.length === 1 ? 'Could you let me know where this stands?' : 'Could you let me know where these stand?'
+  return `${intro}\n\n${lines.join('\n')}\n\n${ask} Thanks!`
 }
 
 export function taskText(t, today) {
@@ -25,7 +26,7 @@ export function taskText(t, today) {
   const meta = []
   if (t.due) meta.push(`Due: ${dueLabel(t.due, today)}${t.due !== today ? ` (${shortDate(t.due, today)})` : ''}`)
   if (t.waitingOn) meta.push(`Waiting on: ${t.waitingOn}`)
-  if (t.recur) meta.push(`Repeats: ${describeRecur(t.recur)}`)
+  if (t.recur) meta.push(`Repeats: ${describeRecur(t.recur, t.slot)}`)
   if (meta.length) out.push(meta.join(' · '))
   if (t.notes.trim()) out.push('', t.notes.trim())
   if (t.subtasks.length) out.push('', ...t.subtasks.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`))

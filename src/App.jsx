@@ -166,7 +166,7 @@ export default function App() {
       const t = tasks.find((x) => x.id === id)
       if (!t) return
       const due = !t.due || t.due <= today ? addDays(today, 1) : addDays(t.due, 1)
-      commit((s) => updateTask(s, id, { due }, today), { label: `push “${t.title}”` })
+      commit((s) => updateTask(s, id, { due }, today, { slip: true }), { label: `push “${t.title}”` })
       toast(`Moved to ${dueLabel(due, today)}`, { action: undoAction })
     },
     [tasks, commit, today, toast, undoAction],
@@ -238,7 +238,7 @@ export default function App() {
   }, [breakCoalesce, openId])
 
   const moveOverdueToToday = (list) => {
-    commit((s) => rescheduleMany(s, list.map((t) => t.id), today, today), { label: 'move overdue to today' })
+    commit((s) => rescheduleMany(s, list.map((t) => t.id), today), { label: 'move overdue to today' })
     toast(`Moved ${list.length} task${list.length === 1 ? '' : 's'} to today`, { action: undoAction })
   }
 
@@ -386,7 +386,7 @@ export default function App() {
         case 't':
           if (sel && !sel.done && sel.due !== today) {
             e.preventDefault()
-            onPatch(sel.id, { due: today })
+            commit((s) => updateTask(s, sel.id, { due: today }, today, { slip: true }), { label: `move “${sel.title}” to today` })
             toast('Due today', { action: undoAction })
           }
           break

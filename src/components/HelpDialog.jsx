@@ -6,7 +6,7 @@ const SHORTCUTS = [
   ['j / k  or  ↓ / ↑', 'Move between tasks'],
   ['Enter  or  e', 'Open the selected task'],
   ['x', 'Complete / reopen'],
-  ['s', 'Push to tomorrow'],
+  ['s', 'Push later (to tomorrow, or one more day)'],
   ['t', 'Make it due today'],
   ['Delete', 'Delete (undoable)'],
   ['Ctrl/⌘ + Z', 'Undo'],
@@ -17,11 +17,11 @@ const SHORTCUTS = [
 ]
 
 const SYNTAX = [
-  ['tomorrow, fri, next week, in 3 days, dec 12, 12/12', 'Due date'],
+  ['today, tomorrow, fri, next mon, next week, this weekend, in 3 days, dec 12, 12/12', 'Due date'],
   ['@Sam', 'Waiting on Sam (shows in “Waiting on”)'],
   ['#work', 'Tag'],
   ['!1  !2  !3', 'High / medium / low priority'],
-  ['every day, every weekday, every 2 weeks, every monday, monthly', 'Repeat'],
+  ['every day, every weekday, every 2 weeks, every monday, every month (or daily / weekly / monthly at the end)', 'Repeat'],
 ]
 
 export default function HelpDialog({ onClose }) {

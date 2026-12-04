@@ -89,6 +89,11 @@ export function dayHeading(iso, today) {
   return full
 }
 
+// "Friday, Dec 4" (with the year when it isn't this year).
+export function longDate(iso, today) {
+  return `${LONG_DAY_NAMES[weekday(iso)]}, ${shortDate(iso, today)}`
+}
+
 export function overdueText(iso, today) {
   const n = diffDays(today, iso)
   return n === 1 ? '1 day overdue' : `${n} days overdue`

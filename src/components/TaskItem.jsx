@@ -27,6 +27,9 @@ function TaskItem({ task: t, today, selected, onSelect, onOpen, onToggle, onSnoo
         aria-label={t.done ? `Mark “${t.title}” not done` : `Complete “${t.title}”`}
         onClick={(e) => {
           e.stopPropagation()
+          // After a completion the next row slides under the pointer; the second
+          // click of a double-click must not complete that one too.
+          if (e.detail > 1) return
           onToggle(t.id)
         }}
       >
@@ -110,6 +113,7 @@ function TaskItem({ task: t, today, selected, onSelect, onOpen, onToggle, onSnoo
           aria-label={`${laterLabel(t, today)}: “${t.title}”`}
           onClick={(e) => {
             e.stopPropagation()
+            if (e.detail > 1) return
             onSnooze(t.id)
           }}
         >

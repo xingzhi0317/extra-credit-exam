@@ -67,7 +67,7 @@ const QuickAdd = forwardRef(function QuickAdd({ today, onAdd, defaults }, ref) {
   } else if (defaults.due && parsed.title) {
     chips.push({ kind: null, label: `📅 ${dueLabel(defaults.due, today)} (this view)` })
   }
-  if (parsed.recur) chips.push({ kind: 'recur', label: `↻ ${describeRecur(parsed.recur)}` })
+  if (parsed.recur) chips.push({ kind: 'recur', label: `↻ ${describeRecur(parsed.recur, parsed.due)}` })
   if (parsed.waitingOn) chips.push({ kind: 'waitingOn', label: `⇄ Waiting on ${parsed.waitingOn}` })
   if (parsed.priority) chips.push({ kind: 'priority', label: `⚑ ${PRIORITY_NAMES[parsed.priority]} priority` })
   if (parsed.tags.length) chips.push({ kind: 'tags', label: parsed.tags.map((t) => '#' + t).join(' ') })

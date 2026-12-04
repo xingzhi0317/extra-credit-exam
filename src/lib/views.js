@@ -30,9 +30,11 @@ export function parseSearch(q) {
   return { tags, people, words }
 }
 
-export function matchesSearch(t, s) {
-  if (s.tags.some((tag) => !t.tags.some((x) => x.startsWith(tag)))) return false
-  if (s.people.some((p) => !(t.waitingOn || '').toLowerCase().startsWith(p))) return false
+// A #tag term matches that exact tag when it exists (clicking #work must not
+// also show #workshop), otherwise any tag starting with it (while typing).
+export function matchesSearch(t, s, knownTags = new Set()) {
+  if (s.tags.some((tag) => !t.tags.some((x) => (knownTags.has(tag) ? x === tag : x.startsWith(tag))))) return false
+  if (s.people.some((p) => !(t.waitingOn || '').trim().toLowerCase().startsWith(p))) return false
   if (!s.words.length) return true
   const hay = [t.title, t.notes, t.waitingOn || '', ...t.tags, ...t.subtasks.map((x) => x.text)].join(' ').toLowerCase()
   return s.words.every((w) => hay.includes(w))
@@ -43,10 +45,11 @@ export function matchesSearch(t, s) {
 export function buildSections(view, tasks, today, query) {
   if (query.trim()) {
     const s = parseSearch(query)
-    const hits = tasks.filter((t) => matchesSearch(t, s))
+    const knownTags = new Set(tasks.flatMap((t) => t.tags))
+    const hits = tasks.filter((t) => matchesSearch(t, s, knownTags))
     return [
       { key: 'search-open', title: 'Open', tasks: hits.filter((t) => !t.done).sort(byDueNullsLast) },
-      { key: 'search-done', title: 'Completed', tasks: hits.filter((t) => t.done).sort((a, b) => b.completedAt - a.completedAt) },
+      { key: 'search-done', title: 'Completed', tasks: hits.filter((t) => t.done).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)) },
     ].filter((sec) => sec.tasks.length)
   }
 
@@ -79,9 +82,9 @@ export function buildSections(view, tasks, today, query) {
       )
     case 'waiting': {
       const groups = new Map()
-      for (const t of open.filter((x) => x.waitingOn)) {
-        const k = t.waitingOn.toLowerCase()
-        if (!groups.has(k)) groups.set(k, { name: t.waitingOn, tasks: [] })
+      for (const t of open.filter((x) => x.waitingOn && x.waitingOn.trim())) {
+        const k = t.waitingOn.trim().toLowerCase()
+        if (!groups.has(k)) groups.set(k, { name: t.waitingOn.trim(), tasks: [] })
         groups.get(k).tasks.push(t)
       }
       return [...groups.values()]

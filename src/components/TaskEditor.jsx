@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addDays, nextWeekday, dueLabel, shortDate, isISODate } from '../lib/dates.js'
+import { addDays, nextWeekday, dueLabel, shortDate, longDate, isISODate, isWeekend } from '../lib/dates.js'
 import { RECUR_PRESETS, recurKey, describeRecur } from '../lib/recur.js'
 import { uid } from '../lib/store.js'
 
@@ -10,7 +10,7 @@ const PRIORITIES = [
   { v: 3, label: 'High' },
 ]
 
-const parseTags = (s) => [...new Set(s.split(/[\s,]+/).map((x) => x.replace(/^#/, '').toLowerCase()).filter(Boolean))]
+const parseTags = (s) => [...new Set(s.split(/[\s,]+/).map((x) => x.replace(/^#+/, '').toLowerCase()).filter(Boolean))]
 
 // Side panel (full screen on phones). Every field saves as you type; there is
 // no Save button to forget.
@@ -18,6 +18,8 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
   const [title, setTitle] = useState(task.title)
   const [tagText, setTagText] = useState(task.tags.join(' '))
   const [newSub, setNewSub] = useState('')
+  // Local text so spaces can be typed ("Mary Ann"); the saved name is trimmed.
+  const [person, setPerson] = useState(task.waitingOn || '')
   const titleRef = useRef(null)
   const panelRef = useRef(null)
 
@@ -27,6 +29,9 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
   useEffect(() => {
     setTagText((cur) => (parseTags(cur).join(' ') === task.tags.join(' ') ? cur : task.tags.join(' ')))
   }, [task.id, task.tags])
+  useEffect(() => {
+    setPerson((cur) => ((cur.trim() || null) === task.waitingOn ? cur : task.waitingOn || ''))
+  }, [task.id, task.waitingOn])
 
   // Grow the title box to fit long titles (field-sizing isn't in every browser).
   useEffect(() => {
@@ -47,8 +52,10 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
   const setRecur = (key) => {
     const preset = RECUR_PRESETS.find((p) => p.key === key)
     if (!preset) return
-    // A repeating task needs a start date; default to today.
-    patch(preset.recur && !task.due ? { recur: preset.recur, due: today } : { recur: preset.recur })
+    // A repeating task needs a start date; default to today (or Monday for a
+    // weekday rule chosen at the weekend).
+    const start = preset.recur && preset.recur.freq === 'weekday' && isWeekend(today) ? nextWeekday(today, 1) : today
+    patch(preset.recur && !task.due ? { recur: preset.recur, due: start } : { recur: preset.recur })
   }
 
   const updateSub = (id, p) =>
@@ -175,7 +182,17 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
             ))}
           </select>
           {task.recur && (
-            <span className="field-hint">When you complete it, the next one is scheduled automatically.</span>
+            <span className="field-hint">
+              {describeRecur(task.recur, task.slot)}. When you complete it, the next one is scheduled automatically.
+            </span>
+          )}
+          {task.recur && !task.done && task.slot && task.due && task.due !== task.slot && (
+            <span className="field-hint pushed">
+              Only this one was moved (it was due {longDate(task.slot, today)}); the schedule stays the same.{' '}
+              <button type="button" className="linklike inline" onClick={() => patch({ slot: task.due })}>
+                Repeat from {dueLabel(task.due, today)} instead
+              </button>
+            </span>
           )}
         </label>
 
@@ -184,10 +201,13 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
           <input
             type="text"
             list="people-list"
-            value={task.waitingOn || ''}
+            value={person}
             placeholder="Someone else's to deliver? Add their name"
-            onChange={(e) => patch({ waitingOn: e.target.value.trimStart() || null }, 'waitingOn')}
-            onBlur={(e) => patch({ waitingOn: e.target.value.trim() || null })}
+            onChange={(e) => {
+              setPerson(e.target.value)
+              patch({ waitingOn: e.target.value.trim() || null }, 'waitingOn')
+            }}
+            onBlur={() => setPerson(task.waitingOn || '')}
           />
           <datalist id="people-list">
             {people.map((p) => (

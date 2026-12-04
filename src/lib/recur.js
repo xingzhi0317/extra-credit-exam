@@ -1,6 +1,10 @@
-import { addDays, addMonths, isWeekend, fromISO, diffDays } from './dates.js'
+import { addDays, addMonths, isWeekend, fromISO, diffDays, weekday, shortDate } from './dates.js'
 
 // recur = { freq: 'day' | 'weekday' | 'week' | 'month' | 'year', interval: number, anchor?: dayOfMonth }
+//
+// A repeating task also carries `slot`: the date this occurrence was scheduled
+// for by the rule. Postponing an occurrence moves its due date but not its
+// slot, so one slip never drags the whole schedule along with it.
 
 export const RECUR_PRESETS = [
   { key: '', label: 'Does not repeat', recur: null },
@@ -20,18 +24,32 @@ export function recurKey(recur) {
 }
 
 const UNIT = { day: 'day', week: 'week', month: 'month', year: 'year' }
+const LONG_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-export function describeRecur(recur) {
+function ordinal(n) {
+  const v = n % 100
+  if (v >= 11 && v <= 13) return `${n}th`
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'}`
+}
+
+// "Every week", or with the schedule's date: "Every week on Friday",
+// "Every month on the 31st", "Every year on Dec 4".
+export function describeRecur(recur, slot) {
   if (!recur) return ''
   if (recur.freq === 'weekday') return 'Every weekday'
   const n = recur.interval || 1
-  return n === 1 ? `Every ${UNIT[recur.freq]}` : `Every ${n} ${UNIT[recur.freq]}s`
+  const base = n === 1 ? `Every ${UNIT[recur.freq]}` : `Every ${n} ${UNIT[recur.freq]}s`
+  if (!slot) return base
+  if (recur.freq === 'week') return `${base} on ${LONG_DAYS[weekday(slot)]}`
+  if (recur.freq === 'month') return `${base} on the ${ordinal(recur.anchor || fromISO(slot).getDate())}`
+  if (recur.freq === 'year') return `${base} on ${shortDate(slot)}`
+  return base
 }
 
 export function normalizeRecur(r) {
   if (!r || typeof r !== 'object') return null
   if (!['day', 'weekday', 'week', 'month', 'year'].includes(r.freq)) return null
-  const interval = Math.max(1, Math.min(365, Math.floor(Number(r.interval) || 1)))
+  const interval = Math.max(1, Math.min(999, Math.floor(Number(r.interval) || 1)))
   const out = { freq: r.freq, interval }
   if (r.anchor >= 1 && r.anchor <= 31) out.anchor = Math.floor(r.anchor)
   return out
@@ -58,11 +76,12 @@ function step(iso, recur) {
   }
 }
 
-// When a repeating task is completed, the next occurrence is scheduled on the
-// task's own rhythm, but never in the past: finishing a daily task that is
-// five days overdue schedules it for tomorrow, not for four days ago.
-export function nextOccurrence(due, recur, today) {
-  const base = due || today
+// When a repeating task is completed, the next occurrence is the next date on
+// the rule's own rhythm (counted from the occurrence's slot), and never in the
+// past: finishing a daily task that is five days overdue schedules it for
+// tomorrow, and finishing a "1st of the month" bill late keeps it on the 1st.
+export function nextOccurrence(slot, recur, today) {
+  const base = slot || today
   const n = recur.interval || 1
   // Fixed-length rules jump straight past today, however long it was overdue.
   if (recur.freq === 'day' || recur.freq === 'week') {

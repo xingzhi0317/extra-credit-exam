@@ -1,19 +1,31 @@
-import { addDays, addMonths, nextWeekday, weekday, isISODate, toISO, fromISO } from './dates.js'
+import { addDays, addMonths, nextWeekday, weekday, isWeekend, isISODate, toISO, fromISO } from './dates.js'
 
 // Quick-add syntax, parsed out of a single line of text:
 //   Send Q3 numbers @Sam tomorrow #finance !1 every month
 // Each recognised piece is returned as a "match" so the UI can show what was
 // understood and let the user switch off any piece it got wrong.
+//
+// The parser is deliberately conservative: a word only becomes a date or a
+// repeat rule when it can't reasonably be part of a normal title, so
+// "Prepare weekly report" or "Read novel 2" keep their words.
 
 const DAYS = {
   sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3,
   thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6,
 }
+// Short forms that are also ordinary English words ("sun cream", "sat down",
+// "wed in June") only count as dates with "on", "by", "due", "next" or "this".
+const AMBIGUOUS_DAYS = new Set(['sun', 'sat', 'wed'])
 const DAY_RE = 'sun(?:day)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?'
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
-const MONTH_RE = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?'
+// Only real month names and abbreviations ("novel" and "Janet" are not months).
+const MONTH_RE =
+  '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember|t)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?'
 
 const PRIORITY_WORDS = { 1: 3, 2: 2, 3: 1, high: 3, hi: 3, urgent: 3, med: 2, medium: 2, low: 1 }
+
+// Trailing punctuation shouldn't stop a word being recognised ("tomorrow.").
+const stripPunct = (s) => s.replace(/[.,;:!?)\]]+$/, '')
 
 // Build a date for month/day, rolling into next year if it has already passed.
 function upcomingMonthDay(m, d, today) {
@@ -27,12 +39,27 @@ function upcomingMonthDay(m, d, today) {
   return null
 }
 
+// Saturday of the current weekend (on Sunday, that was yesterday).
+function saturdayOfThisWeekend(t) {
+  const w = weekday(t)
+  if (w === 6) return t
+  if (w === 0) return addDays(t, -1)
+  return nextWeekday(t, 6)
+}
+
 const DATE_RULES = [
-  { re: /^(?:due\s+|on\s+|by\s+)?(?:today|tonight|tod)$/i, f: (m, t) => t },
+  { re: /^(?:due\s+|on\s+|by\s+)?(?:today|tonight)$/i, f: (m, t) => t },
   { re: /^(?:due\s+|on\s+|by\s+)?(?:tomorrow|tmrw?)$/i, f: (m, t) => addDays(t, 1) },
   { re: /^(?:due\s+|by\s+)?next\s+week$/i, f: (m, t) => nextWeekday(t, 1) },
   { re: /^(?:due\s+|by\s+)?next\s+month$/i, f: (m, t) => addMonths(t.slice(0, 8) + '01', 1) },
-  { re: /^(?:due\s+|on\s+|by\s+)?(?:this\s+)?weekend$/i, f: (m, t) => (weekday(t) === 6 ? t : nextWeekday(t, 6)) },
+  {
+    re: /^(?:(?:due|on|by|over)\s+)?(?:this|the)\s+weekend$/i,
+    f: (m, t) => {
+      const sat = saturdayOfThisWeekend(t)
+      return sat < t ? t : sat
+    },
+  },
+  { re: /^(?:(?:due|on|by)\s+)?next\s+weekend$/i, f: (m, t) => addDays(saturdayOfThisWeekend(t), 7) },
   {
     re: /^in\s+(\d{1,3})\s+(day|days|week|weeks|month|months)$/i,
     f: (m, t) => {
@@ -44,8 +71,16 @@ const DATE_RULES = [
     },
   },
   {
-    re: new RegExp(`^(?:due\\s+|on\\s+|by\\s+)?(?:next\\s+|this\\s+)?(${DAY_RE})$`, 'i'),
-    f: (m, t) => nextWeekday(t, DAYS[m[1].toLowerCase()]),
+    re: new RegExp(`^(?:(due|on|by)\\s+)?(?:(next|this)\\s+)?(${DAY_RE})$`, 'i'),
+    f: (m, t) => {
+      const word = m[3].toLowerCase()
+      if (AMBIGUOUS_DAYS.has(word) && !m[1] && !m[2]) return null
+      const w = DAYS[word]
+      const sameDay = weekday(t) === w
+      // "fri" said on a Friday means today; "next fri" means a week from today.
+      if (m[2] && m[2].toLowerCase() === 'next') return sameDay ? addDays(t, 7) : nextWeekday(t, w)
+      return sameDay ? t : nextWeekday(t, w)
+    },
   },
   { re: /^(?:due\s+|on\s+|by\s+)?(\d{4}-\d{2}-\d{2})$/, f: (m) => (isISODate(m[1]) ? m[1] : null) },
   {
@@ -71,7 +106,10 @@ function parseRecur(m, today) {
   const word = (m[2] || m[0]).toLowerCase()
   const interval = Math.max(1, Number(m[1]) || 1)
   if (word === 'daily' || word.startsWith('day')) return { recur: { freq: 'day', interval } }
-  if (word.startsWith('weekday')) return { recur: { freq: 'weekday', interval: 1 } }
+  if (word.startsWith('weekday')) {
+    // Starts on the next working day if added at the weekend.
+    return { recur: { freq: 'weekday', interval: 1 }, due: isWeekend(today) ? nextWeekday(today, 1) : today }
+  }
   if (word === 'weekly' || word.startsWith('week')) return { recur: { freq: 'week', interval } }
   if (word === 'monthly' || word.startsWith('month')) return { recur: { freq: 'month', interval } }
   if (word === 'yearly' || word === 'annually' || word.startsWith('year')) return { recur: { freq: 'year', interval } }
@@ -92,8 +130,8 @@ function findPhrase(words, used, test) {
       let free = true
       for (let k = i; k < i + len; k++) if (used[k]) free = false
       if (!free) continue
-      const phrase = words.slice(i, i + len).join(' ')
-      const hit = test(phrase)
+      const phrase = stripPunct(words.slice(i, i + len).join(' '))
+      const hit = test(phrase, i, len)
       if (hit) return { start: i, len, phrase, hit }
     }
   }
@@ -114,15 +152,16 @@ export function parseQuickAdd(input, today, ignored = new Set()) {
 
   words.forEach((w, i) => {
     let m
-    if (!ignored.has('tags') && (m = w.match(/^#(\p{L}[\p{L}\p{N}_-]*)$/u))) {
+    const core = stripPunct(w)
+    if (!ignored.has('tags') && (m = core.match(/^#(\p{L}[\p{L}\p{N}_-]*)$/u))) {
       const tag = m[1].toLowerCase()
       if (!result.tags.includes(tag)) result.tags.push(tag)
       used[i] = true
-    } else if (!ignored.has('waitingOn') && !result.waitingOn && (m = w.match(/^@([\p{L}\d][\p{L}\d._-]*)$/u))) {
-      result.waitingOn = m[1]
+    } else if (!ignored.has('waitingOn') && !result.waitingOn && (m = core.match(/^@([\p{L}\d][\p{L}\d._-]*)$/u))) {
+      result.waitingOn = m[1].replace(/[._-]+$/, '')
       used[i] = true
       result.matches.push({ kind: 'waitingOn', text: w })
-    } else if (!ignored.has('priority') && !result.priority && (m = w.match(/^!(1|2|3|high|hi|urgent|med|medium|low)$/i))) {
+    } else if (!ignored.has('priority') && !result.priority && (m = core.match(/^!(1|2|3|high|hi|urgent|med|medium|low)$/i))) {
       result.priority = PRIORITY_WORDS[m[1].toLowerCase()]
       used[i] = true
       result.matches.push({ kind: 'priority', text: w })
@@ -131,9 +170,15 @@ export function parseQuickAdd(input, today, ignored = new Set()) {
   if (result.tags.length) result.matches.push({ kind: 'tags', text: result.tags.map((t) => '#' + t).join(' ') })
 
   let recurDue = null
-  const r = findPhrase(words, used, (p) => {
+  const r = findPhrase(words, used, (p, start, len) => {
     const m = p.match(RECUR_RE)
-    return m ? parseRecur(m, today) : null
+    if (!m) return null
+    // A bare "daily"/"weekly"/"monthly" is usually part of a title ("Prepare
+    // weekly report"); it only sets a repeat when it ends the task text.
+    if (!/^every\s/i.test(p)) {
+      for (let k = start + len; k < words.length; k++) if (!used[k]) return null
+    }
+    return parseRecur(m, today)
   })
   if (r) {
     mark(r.start, r.len)

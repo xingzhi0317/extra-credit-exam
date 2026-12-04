@@ -170,6 +170,15 @@ code {
 .linklike.small {
   font-size: 0.8rem;
 }
+.linklike.inline {
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  font-size: inherit;
+}
+.field-hint.pushed {
+  color: var(--warn);
+}
 
 .main {
   padding: 20px 28px 80px;
