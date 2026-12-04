@@ -42,7 +42,7 @@ function useToday() {
 }
 
 export default function App() {
-  const { state, commit, undo, redo, breakCoalesce, problem, setProblem } = useTaskStore()
+  const { state, commit, undo, redo, breakCoalesce, topUndoId, problem, setProblem } = useTaskStore()
   const today = useToday()
   const [params, setParams] = useSearchParams()
   const view = VIEWS.some((v) => v.key === params.get('view')) ? params.get('view') : 'today'
@@ -89,9 +89,17 @@ export default function App() {
   const dismissToast = useCallback((id) => setToasts((ts) => ts.filter((t) => t.id !== id)), [])
   const toast = useCallback((message, opts = {}) => {
     const t = { id: uid(), message, ...opts }
+    if (t.action) t.undoId = topUndoId()
     // Only the newest Undo is offered, so it always undoes what it says.
     setToasts((ts) => [...ts.filter((x) => !(t.action && x.action)), t].slice(-3))
-  }, [])
+  }, [topUndoId])
+
+  // An Undo button must undo what its toast describes. As soon as any other
+  // change lands (an edit, another tab, Ctrl+Z), withdraw stale Undo buttons.
+  useEffect(() => {
+    const top = topUndoId()
+    setToasts((ts) => (ts.some((x) => x.action && x.undoId !== top) ? ts.filter((x) => !x.action || x.undoId === top) : ts))
+  }, [state, topUndoId])
 
   const doUndo = useCallback(() => {
     const label = undo()
@@ -242,7 +250,7 @@ export default function App() {
     if (!file) return
     try {
       const next = normalizeState(JSON.parse(await file.text()))
-      if (!next) throw new Error('not a backup')
+      if (!next || !next.tasks.length) throw new Error('not a backup')
       if (!window.confirm(`Replace your ${tasks.length} current tasks with ${next.tasks.length} from “${file.name}”? You can undo this right after.`)) return
       commit(() => next, { label: 'restore backup' })
       setOpenId(null)
@@ -301,6 +309,9 @@ export default function App() {
         return
       }
       if (typing || mod || e.altKey) return
+      // While the detail panel is open, list shortcuts would act on rows
+      // hidden behind it; only Esc and undo/redo apply.
+      if (openId) return
 
       const sel = flat.find((t) => t.id === selectedId)
       const idx = sel ? flat.indexOf(sel) : -1
@@ -355,7 +366,7 @@ export default function App() {
           }
           break
         case 't':
-          if (sel && !sel.done) {
+          if (sel && !sel.done && sel.due !== today) {
             e.preventDefault()
             onPatch(sel.id, { due: today })
             toast('Due today', { action: undoAction })

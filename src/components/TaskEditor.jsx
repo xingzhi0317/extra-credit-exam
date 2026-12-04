@@ -28,6 +28,14 @@ export default function TaskEditor({ task, today, people, onPatch, onClose, onTo
     setTagText((cur) => (parseTags(cur).join(' ') === task.tags.join(' ') ? cur : task.tags.join(' ')))
   }, [task.id, task.tags])
 
+  // Grow the title box to fit long titles (field-sizing isn't in every browser).
+  useEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + 2}px`
+  }, [title])
+
   useEffect(() => {
     if (focusTitle) titleRef.current?.focus()
     else panelRef.current?.focus()

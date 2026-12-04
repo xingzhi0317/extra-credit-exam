@@ -40,6 +40,7 @@ export function normalizeTask(t) {
     createdAt: typeof t.createdAt === 'number' ? t.createdAt : now,
     updatedAt: typeof t.updatedAt === 'number' ? t.updatedAt : now,
     slips: Number.isInteger(t.slips) && t.slips > 0 ? t.slips : 0,
+    nextId: typeof t.nextId === 'string' ? t.nextId : null,
   }
 }
 
@@ -144,7 +145,7 @@ export function useTaskStore() {
       if (!next || next === prev) return false
       const top = undoRef.current[undoRef.current.length - 1]
       if (!(coalesce && top && top.coalesce === coalesce)) {
-        undoRef.current.push({ state: prev, label, coalesce })
+        undoRef.current.push({ id: uid(), state: prev, label, coalesce })
         if (undoRef.current.length > MAX_UNDO) undoRef.current.shift()
       }
       redoRef.current = []
@@ -159,7 +160,7 @@ export function useTaskStore() {
   const undo = useCallback(() => {
     const entry = undoRef.current.pop()
     if (!entry) return null
-    redoRef.current.push({ state: stateRef.current, label: entry.label })
+    redoRef.current.push({ id: uid(), state: stateRef.current, label: entry.label })
     stateRef.current = entry.state
     write(entry.state)
     rerender()
@@ -169,7 +170,7 @@ export function useTaskStore() {
   const redo = useCallback(() => {
     const entry = redoRef.current.pop()
     if (!entry) return null
-    undoRef.current.push({ state: stateRef.current, label: entry.label })
+    undoRef.current.push({ id: uid(), state: stateRef.current, label: entry.label })
     stateRef.current = entry.state
     write(entry.state)
     rerender()
@@ -202,7 +203,11 @@ export function useTaskStore() {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  return { state: stateRef.current, commit, undo, redo, breakCoalesce, problem, setProblem }
+  // Identifies the change an Undo button would revert, so a stale Undo toast
+  // can be withdrawn once something else has changed.
+  const topUndoId = useCallback(() => undoRef.current[undoRef.current.length - 1]?.id ?? null, [])
+
+  return { state: stateRef.current, commit, undo, redo, breakCoalesce, topUndoId, problem, setProblem }
 }
 
 // ---- Pure state transitions -------------------------------------------------
@@ -238,6 +243,9 @@ export function updateTask(state, id, patch, today = todayISO()) {
     }
     const next = touch(t, p)
     if ('title' in p && !next.title.trim()) return t
+    // Ignore no-op patches (e.g. "due today" on a task already due today) so
+    // they don't create empty undo steps.
+    if (Object.keys(p).every((k) => JSON.stringify(p[k]) === JSON.stringify(t[k]))) return t
     changed = true
     return next
   })
@@ -258,13 +266,25 @@ export function toggleDone(state, id, today = todayISO()) {
   const t = state.tasks.find((x) => x.id === id)
   if (!t) return { state, next: null }
   if (t.done) {
-    return { state: updateTask(state, id, { done: false, completedAt: null }, today), next: null }
+    // Reopening a finished occurrence of a repeating task: if the occurrence
+    // scheduled in its place hasn't been touched, fold it back into this one
+    // instead of leaving two copies of the same task.
+    const follow = t.nextId && state.tasks.find((x) => x.id === t.nextId)
+    if (follow && !follow.done && follow.updatedAt === follow.createdAt) {
+      const reopened = touch(t, { done: false, completedAt: null, recur: follow.recur, nextId: null })
+      return {
+        state: { ...state, tasks: state.tasks.filter((x) => x.id !== follow.id).map((x) => (x.id === id ? reopened : x)) },
+        next: null,
+      }
+    }
+    return { state: updateTask(state, id, { done: false, completedAt: null, nextId: null }, today), next: null }
   }
   const done = touch(t, { done: true, completedAt: Date.now() })
   if (!t.recur) {
     return { state: { ...state, tasks: state.tasks.map((x) => (x.id === id ? done : x)) }, next: null }
   }
   const nextDue = nextOccurrence(t.due, t.recur, today)
+  const stamp = Date.now()
   const following = {
     ...t,
     id: uid(),
@@ -273,11 +293,12 @@ export function toggleDone(state, id, today = todayISO()) {
     completedAt: null,
     slips: 0,
     subtasks: t.subtasks.map((s) => ({ ...s, id: uid(), done: false })),
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    nextId: null,
+    createdAt: stamp,
+    updatedAt: stamp,
   }
   // The completed copy no longer repeats; the new open copy carries the rule.
-  const doneCopy = { ...done, recur: null }
+  const doneCopy = { ...done, recur: null, nextId: following.id }
   return {
     state: { ...state, tasks: [following, ...state.tasks.map((x) => (x.id === id ? doneCopy : x))] },
     next: following,
@@ -300,6 +321,7 @@ export function duplicateTask(state, id) {
     completedAt: null,
     slips: 0,
     subtasks: t.subtasks.map((s) => ({ ...s, id: uid() })),
+    nextId: null,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
