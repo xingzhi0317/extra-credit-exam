@@ -1,0 +1,80 @@
+import { dueLabel, shortDate, diffDays } from './dates.js'
+import { describeRecur } from './recur.js'
+
+// Plain-text output for people who will never open this app: they get a
+// message, not a link.
+
+function dueBit(t, today) {
+  if (!t.due) return ''
+  const diff = diffDays(t.due, today)
+  if (diff < 0) return ` (was due ${shortDate(t.due, today)})`
+  return ` (due ${dueLabel(t.due, today)}${diff > 1 ? `, ${shortDate(t.due, today)}` : ''})`
+}
+
+export function nudgeText(person, tasks, today) {
+  const lines = tasks.map((t) => `• ${t.title}${dueBit(t, today)}`)
+  const intro =
+    tasks.length === 1
+      ? `Hi ${person}, a quick check-in on something I'm waiting on from you:`
+      : `Hi ${person}, a quick check-in on a few things I'm waiting on from you:`
+  return `${intro}\n\n${lines.join('\n')}\n\nCould you let me know where these stand? Thanks!`
+}
+
+export function taskText(t, today) {
+  const out = [t.title]
+  const meta = []
+  if (t.due) meta.push(`Due: ${dueLabel(t.due, today)}${t.due !== today ? ` (${shortDate(t.due, today)})` : ''}`)
+  if (t.waitingOn) meta.push(`Waiting on: ${t.waitingOn}`)
+  if (t.recur) meta.push(`Repeats: ${describeRecur(t.recur)}`)
+  if (meta.length) out.push(meta.join(' · '))
+  if (t.notes.trim()) out.push('', t.notes.trim())
+  if (t.subtasks.length) out.push('', ...t.subtasks.map((s) => `${s.done ? '[x]' : '[ ]'} ${s.text}`))
+  return out.join('\n')
+}
+
+export function listText(sections, today) {
+  return sections
+    .map((s) => `${s.title}\n${s.tasks.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.title}${t.done ? '' : dueBit(t, today)}`).join('\n')}`)
+    .join('\n\n')
+}
+
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* fall back below */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+export function mailtoHref(subject, body) {
+  return `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+}
+
+export function downloadFile(name, text, type = 'application/json') {
+  const blob = new Blob([text], { type })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

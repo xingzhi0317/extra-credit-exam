@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isISODate, todayISO, addDays, diffDays } from './dates.js'
+import { normalizeRecur, nextOccurrence, withAnchor } from './recur.js'
+
+export const STORAGE_KEY = 'taskmanager.v1'
+const SCHEMA_VERSION = 1
+
+export function uid() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+  return Date.now().toString(36) + Math.random().toString(36).slice(2)
+}
+
+const str = (v, max = 5000) => (typeof v === 'string' ? v.slice(0, max) : '')
+
+// Defensive: anything read from storage or an imported file goes through
+// here, so one malformed task can never crash the app.
+export function normalizeTask(t) {
+  if (!t || typeof t !== 'object') return null
+  const title = str(t.title, 500).trim()
+  if (!title) return null
+  const now = Date.now()
+  return {
+    id: typeof t.id === 'string' && t.id ? t.id : uid(),
+    title,
+    notes: str(t.notes, 20000),
+    due: isISODate(t.due) ? t.due : null,
+    priority: [0, 1, 2, 3].includes(t.priority) ? t.priority : 0,
+    tags: Array.isArray(t.tags)
+      ? [...new Set(t.tags.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().toLowerCase().replace(/^#/, '')))]
+      : [],
+    waitingOn: str(t.waitingOn, 100).trim() || null,
+    recur: normalizeRecur(t.recur),
+    subtasks: Array.isArray(t.subtasks)
+      ? t.subtasks
+          .filter((s) => s && typeof s.text === 'string')
+          .map((s) => ({ id: typeof s.id === 'string' ? s.id : uid(), text: s.text.slice(0, 500), done: !!s.done }))
+      : [],
+    done: !!t.done,
+    completedAt: typeof t.completedAt === 'number' ? t.completedAt : null,
+    createdAt: typeof t.createdAt === 'number' ? t.createdAt : now,
+    updatedAt: typeof t.updatedAt === 'number' ? t.updatedAt : now,
+    slips: Number.isInteger(t.slips) && t.slips > 0 ? t.slips : 0,
+  }
+}
+
+export function normalizeState(raw) {
+  const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tasks) ? raw.tasks : null
+  if (!list) return null
+  const seen = new Set()
+  const tasks = []
+  for (const t of list) {
+    const n = normalizeTask(t)
+    if (n && !seen.has(n.id)) {
+      seen.add(n.id)
+      tasks.push(n)
+    }
+  }
+  return { version: SCHEMA_VERSION, tasks }
+}
+
+function sampleTasks() {
+  const t = todayISO()
+  const mk = (o) => normalizeTask({ id: uid(), ...o })
+  return [
+    mk({ title: 'Welcome! Press ? for keyboard shortcuts, or tap a task to edit it', priority: 0, due: t, notes: 'Everything saves automatically in this browser. Use Backup in the menu to keep a copy elsewhere. Delete these examples whenever you like.' }),
+    mk({ title: 'Send Q3 budget numbers', waitingOn: 'Priya', due: addDays(t, -2), tags: ['finance'], priority: 3, slips: 1 }),
+    mk({ title: 'Weekly status update to the team', due: t, recur: { freq: 'week', interval: 1 }, tags: ['work'] }),
+    mk({
+      title: 'Prepare quarterly review deck',
+      due: addDays(t, 3),
+      priority: 2,
+      subtasks: [
+        { id: uid(), text: 'Pull metrics', done: true },
+        { id: uid(), text: 'Draft slides', done: false },
+        { id: uid(), text: 'Get feedback from Jordan', done: false },
+      ],
+    }),
+    mk({ title: 'Signed lease renewal', waitingOn: 'Landlord', due: addDays(t, 5), tags: ['home'] }),
+    mk({ title: 'Pay rent', due: addDays(t, 8), recur: { freq: 'month', interval: 1 }, tags: ['home'] }),
+  ].filter(Boolean)
+}
+
+function loadInitial() {
+  let raw = null
+  try {
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    return { state: { version: SCHEMA_VERSION, tasks: [] }, problem: 'storage-unavailable' }
+  }
+  if (raw === null) return { state: { version: SCHEMA_VERSION, tasks: sampleTasks() }, problem: null }
+  try {
+    const parsed = normalizeState(JSON.parse(raw))
+    if (parsed) return { state: parsed, problem: null }
+  } catch {
+    /* fall through */
+  }
+  // Never silently throw away data we could not read: park it under a
+  // separate key before starting fresh, and tell the user.
+  try {
+    localStorage.setItem(`${STORAGE_KEY}.unreadable.${Date.now()}`, raw)
+  } catch {
+    /* ignore */
+  }
+  return { state: { version: SCHEMA_VERSION, tasks: [] }, problem: 'corrupt' }
+}
+
+function persist(state) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+}
+
+const MAX_UNDO = 100
+
+// A small store with synchronous persistence: every change is written to
+// localStorage before the next render, so closing the tab can't lose it.
+export function useTaskStore() {
+  const initial = useRef(null)
+  if (!initial.current) initial.current = loadInitial()
+  const stateRef = useRef(initial.current.state)
+  const undoRef = useRef([])
+  const redoRef = useRef([])
+  const [, setVersion] = useState(0)
+  const [problem, setProblem] = useState(initial.current.problem)
+
+  const rerender = () => setVersion((v) => v + 1)
+
+  const write = useCallback((next) => {
+    try {
+      persist(next)
+      setProblem((p) => (p === 'save-failed' || p === 'storage-unavailable' ? null : p))
+    } catch {
+      setProblem('save-failed')
+    }
+  }, [])
+
+  // Make sure the sample tasks (first run) are saved too.
+  useEffect(() => {
+    if (initial.current.problem === null) write(stateRef.current)
+  }, [write])
+
+  const commit = useCallback(
+    (fn, { label = '', coalesce = null } = {}) => {
+      const prev = stateRef.current
+      const next = fn(prev)
+      if (!next || next === prev) return false
+      const top = undoRef.current[undoRef.current.length - 1]
+      if (!(coalesce && top && top.coalesce === coalesce)) {
+        undoRef.current.push({ state: prev, label, coalesce })
+        if (undoRef.current.length > MAX_UNDO) undoRef.current.shift()
+      }
+      redoRef.current = []
+      stateRef.current = next
+      write(next)
+      rerender()
+      return true
+    },
+    [write],
+  )
+
+  const undo = useCallback(() => {
+    const entry = undoRef.current.pop()
+    if (!entry) return null
+    redoRef.current.push({ state: stateRef.current, label: entry.label })
+    stateRef.current = entry.state
+    write(entry.state)
+    rerender()
+    return entry.label || 'change'
+  }, [write])
+
+  const redo = useCallback(() => {
+    const entry = redoRef.current.pop()
+    if (!entry) return null
+    undoRef.current.push({ state: stateRef.current, label: entry.label })
+    stateRef.current = entry.state
+    write(entry.state)
+    rerender()
+    return entry.label || 'change'
+  }, [write])
+
+  // Stop coalescing (e.g. when the editor closes) so the next keystrokes get
+  // their own undo step.
+  const breakCoalesce = useCallback(() => {
+    const top = undoRef.current[undoRef.current.length - 1]
+    if (top) top.coalesce = null
+  }, [])
+
+  // Keep several open tabs in sync: when another tab saves, adopt its data.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== STORAGE_KEY || e.newValue === null) return
+      try {
+        const next = normalizeState(JSON.parse(e.newValue))
+        if (!next) return
+        stateRef.current = next
+        undoRef.current = []
+        redoRef.current = []
+        rerender()
+      } catch {
+        /* ignore partial writes */
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  return { state: stateRef.current, commit, undo, redo, breakCoalesce, problem, setProblem }
+}
+
+// ---- Pure state transitions -------------------------------------------------
+
+const touch = (t, patch) => ({ ...t, ...patch, updatedAt: Date.now() })
+
+export function addTask(state, fields) {
+  const task = normalizeTask({ ...fields, id: uid(), createdAt: Date.now() })
+  if (!task) return state
+  task.recur = withAnchor(task.recur, task.due)
+  return { ...state, tasks: [task, ...state.tasks] }
+}
+
+// Pushing an open task's due date later counts as a "slip"; the count is shown
+// so chronically postponed tasks become visible instead of quietly piling up.
+function applyDueChange(t, due, today) {
+  let slips = t.slips
+  if (!t.done && t.due && due && due > t.due) slips += 1
+  return { due, slips, recur: withAnchor(t.recur, due) }
+}
+
+export function updateTask(state, id, patch, today = todayISO()) {
+  let changed = false
+  const tasks = state.tasks.map((t) => {
+    if (t.id !== id) return t
+    let p = { ...patch }
+    if ('due' in p && p.due !== t.due) {
+      const { due, slips } = applyDueChange(t, p.due, today)
+      p = { ...p, due, slips }
+    }
+    if ('due' in p || 'recur' in p) {
+      p.recur = withAnchor(normalizeRecur('recur' in p ? p.recur : t.recur), 'due' in p ? p.due : t.due)
+    }
+    const next = touch(t, p)
+    if ('title' in p && !next.title.trim()) return t
+    changed = true
+    return next
+  })
+  return changed ? { ...state, tasks } : state
+}
+
+export function rescheduleMany(state, ids, due, today = todayISO()) {
+  const set = new Set(ids)
+  return {
+    ...state,
+    tasks: state.tasks.map((t) => (set.has(t.id) && t.due !== due ? touch(t, applyDueChange(t, due, today)) : t)),
+  }
+}
+
+// Completing a repeating task logs this occurrence as done and schedules the
+// next one, so the history stays truthful and the task keeps coming back.
+export function toggleDone(state, id, today = todayISO()) {
+  const t = state.tasks.find((x) => x.id === id)
+  if (!t) return { state, next: null }
+  if (t.done) {
+    return { state: updateTask(state, id, { done: false, completedAt: null }, today), next: null }
+  }
+  const done = touch(t, { done: true, completedAt: Date.now() })
+  if (!t.recur) {
+    return { state: { ...state, tasks: state.tasks.map((x) => (x.id === id ? done : x)) }, next: null }
+  }
+  const nextDue = nextOccurrence(t.due, t.recur, today)
+  const following = {
+    ...t,
+    id: uid(),
+    due: nextDue,
+    done: false,
+    completedAt: null,
+    slips: 0,
+    subtasks: t.subtasks.map((s) => ({ ...s, id: uid(), done: false })),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  }
+  // The completed copy no longer repeats; the new open copy carries the rule.
+  const doneCopy = { ...done, recur: null }
+  return {
+    state: { ...state, tasks: [following, ...state.tasks.map((x) => (x.id === id ? doneCopy : x))] },
+    next: following,
+  }
+}
+
+export function deleteTasks(state, ids) {
+  const set = new Set(ids)
+  return { ...state, tasks: state.tasks.filter((t) => !set.has(t.id)) }
+}
+
+export function duplicateTask(state, id) {
+  const t = state.tasks.find((x) => x.id === id)
+  if (!t) return { state, copy: null }
+  const copy = {
+    ...t,
+    id: uid(),
+    title: t.title,
+    done: false,
+    completedAt: null,
+    slips: 0,
+    subtasks: t.subtasks.map((s) => ({ ...s, id: uid() })),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  }
+  const idx = state.tasks.findIndex((x) => x.id === id)
+  const tasks = [...state.tasks]
+  tasks.splice(idx, 0, copy)
+  return { state: { ...state, tasks }, copy }
+}
+
+export function isOverdue(t, today) {
+  return !t.done && !!t.due && t.due < today
+}
+
+export function daysOverdue(t, today) {
+  return t.due ? diffDays(today, t.due) : 0
+}
