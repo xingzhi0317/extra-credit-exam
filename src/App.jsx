@@ -514,7 +514,7 @@ export default function App() {
         </header>
 
         {problem && (
-          <div className={`banner ${problem === 'corrupt' ? 'warn' : 'bad'}`} role="alert">
+          <div className={`banner ${problem === 'corrupt' || problem === 'partly-corrupt' ? 'warn' : 'bad'}`} role="alert">
             {problem === 'save-failed' && <span>Your latest changes could not be saved (browser storage is full or blocked). Download a backup so nothing is lost.</span>}
             {problem === 'storage-unavailable' && (
               <span>This browser is blocking storage (private mode?), so tasks will vanish when this tab closes. Download a backup before you go.</span>
@@ -522,7 +522,10 @@ export default function App() {
             {problem === 'corrupt' && (
               <span>Your saved tasks could not be read, so the app started empty. The unreadable copy was kept in this browser's storage, not deleted.</span>
             )}
-            {problem !== 'corrupt' ? (
+            {problem === 'partly-corrupt' && (
+              <span>Some of your saved tasks could not be read; the rest are below. The original data was kept in this browser's storage, not deleted.</span>
+            )}
+            {problem !== 'corrupt' && problem !== 'partly-corrupt' ? (
               <button type="button" className="btn" onClick={backup}>
                 Download backup
               </button>

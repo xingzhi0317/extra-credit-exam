@@ -141,6 +141,22 @@ function sampleTasks() {
   ].filter(Boolean)
 }
 
+// A copy of saved data the app can't fully read is kept under its own key,
+// once per distinct content however often the page is reloaded (so a broken
+// save can't slowly fill the storage quota).
+function setAside(raw) {
+  try {
+    const prefix = `${STORAGE_KEY}.unreadable.`
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefix) && localStorage.getItem(k) === raw) return
+    }
+    localStorage.setItem(prefix + Date.now(), raw)
+  } catch {
+    /* ignore */
+  }
+}
+
 function loadInitial() {
   let raw = null
   try {
@@ -149,19 +165,24 @@ function loadInitial() {
     return { state: { version: SCHEMA_VERSION, tasks: [] }, problem: 'storage-unavailable' }
   }
   if (raw === null) return { state: { version: SCHEMA_VERSION, tasks: sampleTasks() }, problem: null }
+  let data
   try {
-    const parsed = normalizeState(JSON.parse(raw))
-    if (parsed) return { state: parsed, problem: null }
+    data = JSON.parse(raw)
   } catch {
-    /* fall through */
+    data = undefined
+  }
+  const parsed = normalizeState(data)
+  if (parsed) {
+    const total = (Array.isArray(data) ? data : data.tasks).length
+    if (parsed.tasks.length === total) return { state: parsed, problem: null }
+    // Some entries could not be read. Keep the ones that could, but never
+    // silently drop the rest: set the original aside and tell the user.
+    setAside(raw)
+    return { state: parsed, problem: parsed.tasks.length ? 'partly-corrupt' : 'corrupt' }
   }
   // Never silently throw away data we could not read: park it under a
   // separate key before starting fresh, and tell the user.
-  try {
-    localStorage.setItem(`${STORAGE_KEY}.unreadable.${Date.now()}`, raw)
-  } catch {
-    /* ignore */
-  }
+  setAside(raw)
   return { state: { version: SCHEMA_VERSION, tasks: [] }, problem: 'corrupt' }
 }
 
