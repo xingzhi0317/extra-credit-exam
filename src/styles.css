@@ -1007,12 +1007,16 @@ button.meta:hover {
 }
 
 @media (min-width: 761px) {
+  /* width: auto lets the list shrink beside the panel instead of running
+     underneath it (width: 100% ignores the margin). */
   .app.editor-open .main {
     margin-right: 440px;
+    width: auto;
   }
   @media (max-width: 1180px) {
     .app.editor-open .main {
       margin-right: 0;
+      width: 100%;
     }
     .scrim {
       display: block;
